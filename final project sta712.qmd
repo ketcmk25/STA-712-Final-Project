@@ -1,0 +1,756 @@
+---
+title: "Final Project STA 712"
+format: html
+editor: visual
+---
+---
+title: "Project EDA"
+format: html
+editor: visual
+---
+
+## Data
+
+```{r}
+library(tidyverse)
+library(ggplot2)
+library(pscl)
+library(glmmTMB)
+library(lme4)
+library(gtsummary)
+library(corrplot)
+library(performance)
+library(topmodels)
+library(patchwork)
+library(dplyr)
+library(MASS)
+
+
+set.seed(712)
+
+soccer <- read_csv("https://sta712-f26.github.io/project/many-analysts.csv")
+```
+
+
+
+
+### MODEL at player level
+
+
+```{r}
+df_soccer1 <- soccer |>
+  group_by(playerShort) |>
+  summarize(
+    games = sum(games),
+    red = sum(redCards),
+    yellowRed = sum(yellowReds),
+    position = first(position),
+    height = first(height),
+    weight= first(weight),
+    rater1 = first(rater1),
+    rater2 = first(rater2),
+    goals = sum(goals),
+    .groups = "drop"
+  ) |>
+  mutate(ejections = red + yellowRed,
+         rater_avg = (rater1 + rater2) / 2) |>
+  filter(games > 0)
+
+df_soccer1 <- df_soccer1 |> 
+  drop_na(rater_avg, position, height, weight)
+nrow(df_soccer1)
+```
+
+```{r}
+#binomial
+m_bin <- glm(
+  cbind(ejections, games - ejections) ~
+    rater_avg + position + height + weight + goals,
+  family = binomial,
+  data = df_soccer1)
+m_bin1 <- glm(
+  cbind(ejections, games - ejections) ~
+    rater_avg,
+  family = binomial,
+  data = df_soccer1)
+
+m_nb <- glm.nb(
+  ejections ~ rater_avg + position + height + weight + goals + offset(log(games)),
+  data = df_soccer1)
+
+m_nb1 <- glm.nb(
+  ejections ~ rater_avg + offset(log(games)),
+  data = df_soccer1)
+
+```
+
+
+```{r}
+# beta binomial
+m_bb <- glmmTMB(
+  cbind(ejections, games - ejections) ~
+    rater_avg + position + height + weight,
+  family = betabinomial(),
+  data = df_soccer1)
+# beta binomial
+m_bb1 <- glmmTMB(
+  cbind(ejections, games - ejections) ~
+    rater_avg,
+  family = betabinomial(),
+  data = df_soccer1)
+```
+
+
+```{r}
+# ZIP
+m_zip <- pscl::zeroinfl(ejections ~ rater_avg + position + height + weight + goals + offset(log(games)) | 1,
+                  dist = "poisson", data = df_soccer1)
+m_zip1 <- pscl::zeroinfl(ejections ~ rater_avg + offset(log(games)) | 1,
+                  dist = "poisson", data = df_soccer1)
+
+# Zero-inflated negative binomial
+m_zinb <- zeroinfl(ejections ~ rater_avg + position + height + weight + goals + offset(log(games)) | 1,
+                   dist = "negbin", data = df_soccer1)
+m_zinb1 <- zeroinfl(ejections ~ rater_avg + offset(log(games)) | 1,
+                   dist = "negbin", data = df_soccer1)
+
+m_zinb2 <- zeroinfl(ejections ~ rater_avg + position + height + weight + goals + offset(log(games)) | log(games),
+                   dist = "negbin", data = df_soccer1)
+
+```
+
+
+
+
+### Model at row level
+```{r}
+df_soccer2 <- soccer |>
+  mutate(rater_avg = (rater1 + rater2) / 2,
+         ejections = redCards + yellowReds) |>
+  drop_na(rater_avg, position, height, weight) |>
+  filter(games > 0)
+```
+
+```{r}
+#binomial
+m_mix <- glmer(cbind(ejections, games - ejections) ~ rater_avg + position + height + weight + (1 | playerShort) + (1 | refNum), family="binomial", data=df_soccer2, control = glmerControl(optimizer = "bobyqa"), nAGQ = 0)
+
+m_mix1 <- glmer(cbind(ejections, games - ejections) ~ rater_avg + (1 | playerShort) + (1 | refNum), family="binomial", data=df_soccer2, control = glmerControl(optimizer = "bobyqa"), nAGQ = 0)
+```
+
+
+```{r}
+# some specific mm diagnostics
+
+# Plain binomial GLM on the exact same df_soccer2 rows (no random effects)
+m_row_glm <- glm(
+  cbind(ejections, games - ejections) ~ rater_avg + position + height + weight,
+  family = binomial,
+  data = df_soccer2
+)
+
+# Likelihood-ratio test from random effect
+anova(m_mix, m_row_glm)
+
+# AIC / BIC 
+AIC(m_row_glm, m_mix1, m_mix)
+BIC(m_row_glm, m_mix1, m_mix)
+
+# var from player vs referee
+VarCorr(m_mix)
+```
+
+
+
+```{r}
+# Diagnostics 
+
+performance::check_collinearity(m_bin) # vif
+AIC(m_bin); BIC(m_bin) # AIC BIC
+summary(m_bin)
+performance::check_collinearity(m_bin1)
+AIC(m_bin1); BIC(m_bin1)
+summary(m_bin1)
+AIC(m_nb); BIC(m_nb) # AIC BIC
+summary(m_nb)
+performance::check_collinearity(m_nb1)
+AIC(m_nb); BIC(m_nb)
+summary(m_bin1)
+performance::check_collinearity(m_bb)
+AIC(m_bb); BIC(m_bb)
+summary(m_bb)
+performance::check_collinearity(m_bb1)
+AIC(m_bb1); BIC(m_bb1)
+summary(m_bb1)
+performance::check_collinearity(m_zip)
+AIC(m_zip); BIC(m_zip)
+summary(m_zip)
+performance::check_collinearity(m_zip1)
+AIC(m_zip1); BIC(m_zip1)
+summary(m_zinb1)
+performance::check_collinearity(m_zinb)
+AIC(m_zinb); BIC(m_zinb)
+summary(m_zinb)
+performance::check_collinearity(m_zinb1)
+AIC(m_zinb1); BIC(m_zinb1)
+summary(m_zinb1)
+performance::check_collinearity(m_zinb1)
+AIC(m_zinb1); BIC(m_zinb1)
+summary(m_zinb2)
+
+# rootograms
+get_exp_counts <- function(mod, data, K) {
+  y <- data$ejections
+  n <- data$games
+  ks <- 0:K
+
+  if (inherits(mod, "glmerMod") || inherits(mod, "merMod")) {
+    p <- as.numeric(predict(mod, type = "response"))
+    sapply(ks, function(k) sum(dbinom(k, size = n, prob = p), na.rm = TRUE))
+
+  } else if (inherits(mod, "glm") && family(mod)$family == "binomial") {
+    p <- fitted(mod)
+    sapply(ks, function(k) sum(dbinom(k, size = n, prob = p), na.rm = TRUE))
+
+  } else if (inherits(mod, "glmmTMB")) {
+    p   <- predict(mod, type = "response")
+    phi <- sigma(mod)
+    a   <- p * phi
+    b   <- (1 - p) * phi
+    sapply(ks, function(k) {
+      sum(ifelse(k <= n, exp(lchoose(n, k) + lbeta(k + a, pmax(n - k, 0) + b) - lbeta(a, b)), 0))
+    })
+
+  } else if (inherits(mod, "glm") && family(mod)$family == "poisson") {
+    mu <- fitted(mod)
+    sapply(ks, function(k) sum(dpois(k, lambda = mu), na.rm = TRUE))
+
+  } else if (inherits(mod, "negbin") || (inherits(mod, "glm") && grepl("Negative Binomial", family(mod)$family))) {
+    mu <- fitted(mod)
+    th <- mod$theta
+    sapply(ks, function(k) sum(dnbinom(k, size = th, mu = mu), na.rm = TRUE))
+
+  } else if (inherits(mod, "zeroinfl")) {
+    pi_zero <- predict(mod, type = "zero")
+    mu_cnt  <- predict(mod, type = "count")
+    is_nb   <- identical(mod$dist, "negbin")
+    th      <- if (is_nb) mod$theta else NULL
+    sapply(ks, function(k) {
+      base_pmf <- if (is_nb) dnbinom(k, size = th, mu = mu_cnt) else dpois(k, lambda = mu_cnt)
+      sum((k == 0) * pi_zero + (1 - pi_zero) * base_pmf, na.rm = TRUE)
+    })
+  }
+}
+
+# Hanging rootogram drawer matching your reference plot style
+hang_model <- function(mod, data, title, K = 18, xlab = "Ejections per player") {
+  obs_all <- tabulate(data$ejections + 1, nbins = max(data$ejections, K) + 1)
+  obs     <- obs_all[1:(K + 1)]
+  exp_c   <- get_exp_counts(mod, data, K)
+
+  ymin <- sqrt(exp_c) - sqrt(obs)
+  plot(
+    0:K, sqrt(exp_c),
+    type = "n",
+    ylim = c(min(ymin, 0), max(sqrt(exp_c))),
+    xlab = xlab,
+    ylab = "sqrt(frequency)",
+    main = title
+  )
+  rect(0:K - 0.4, ymin, 0:K + 0.4, sqrt(exp_c), col = "grey80")
+  lines(0:K, sqrt(exp_c), type = "b", col = "red", pch = 16)
+  abline(h = 0)
+}
+
+# 2x4 grid: 7 player models + m_mix (use mfrow = c(3, 3) if adding m_mix1)
+par(mfrow = c(2, 4), mar = c(4.5, 4.5, 2.5, 1))
+
+hang_model(m_bin,   df_soccer1, "Binomial")
+hang_model(m_bb,    df_soccer1, "Beta Binomial")
+hang_model(m_pois,  df_soccer1, "Poisson")
+hang_model(m_nb,    df_soccer1, "Negative Binomial (NB")
+hang_model(m_zip,   df_soccer1, "ZIP")
+hang_model(m_zinb,  df_soccer1, "ZI-NB")
+hang_model(m_mix,   df_soccer2, "Mixed Model", xlab = "Ejections per row")
+
+par(mfrow = c(1, 1))
+```
+
+
+```{r}
+get_report_dev_row <- function(mod, label) {
+  ll     <- as.numeric(logLik(mod))
+  k_par  <- attr(logLik(mod), "df")
+  n_obs  <- tryCatch(nobs(mod), error = function(e) length(fitted(mod)))
+  df_res <- max(n_obs - k_par, 1)
+
+  pearson_res   <- residuals(mod, type = "pearson")
+  pearson_chisq <- sum(as.numeric(pearson_res)^2, na.rm = TRUE)
+  disp_ratio    <- pearson_chisq / df_res
+  aic_val       <- tryCatch(AIC(mod), error = function(e) -2 * ll + 2 * k_par)
+  bic_val       <- tryCatch(BIC(mod), error = function(e) -2 * ll + log(n_obs) * k_par)
+
+  tibble(
+    Model      = label,
+    k          = k_par,
+    LogLik     = round(ll, 1),
+    AIC        = round(aic_val, 1),
+    BIC        = round(bic_val, 1),
+    Dispersion = round(disp_ratio, 2)
+  )
+}
+
+report_dev_table <- bind_rows(
+  get_report_dev_row(m_bin,   "Binomial"),
+  get_report_dev_row(m_bb,    "Beta-Binomial"),
+  get_report_dev_row(m_pois,  "Poisson"),
+  get_report_dev_row(m_nb,    "Negative Binomial"),
+  get_report_dev_row(m_zip,   "ZIP"),
+  get_report_dev_row(m_zinb,  "ZI-NB"),
+  get_report_dev_row(m_mix,   "Mix Full"),
+  get_report_dev_row(m_mix1,  "Mix Reduced")
+)
+
+report_dev_table
+```
+
+```{r}
+# QQ plots
+# Helper: lower/upper CDF values for discrete count/binomial outcomes
+get_cdf_bounds <- function(mod, y, n, upper = FALSE) {
+  k <- if (upper) y else y - 1L
+  out <- rep(0, length(y))
+  idx <- which(k >= 0L)
+  if (length(idx) == 0L) return(out)
+
+  ki <- k[idx]
+  ni <- n[idx]
+
+  if (inherits(mod, c("glmerMod", "merMod")) ||
+      (inherits(mod, "glm") && family(mod)$family == "binomial")) {
+    p <- as.numeric(predict(mod, type = "response"))[idx]
+    out[idx] <- pbinom(ki, size = ni, prob = p)
+
+  } else if (inherits(mod, "glmmTMB")) {
+    p   <- as.numeric(predict(mod, type = "response"))[idx]
+    phi <- sigma(mod)
+    a   <- p * phi
+    b   <- (1 - p) * phi
+
+    out[idx] <- vapply(seq_along(idx), function(j) {
+      js <- 0:min(ki[j], ni[j])
+      sum(exp(lchoose(ni[j], js) + lbeta(js + a[j], ni[j] - js + b[j]) - lbeta(a[j], b[j])))
+    }, numeric(1))
+
+  } else if (inherits(mod, "glm") && family(mod)$family == "poisson") {
+    mu <- as.numeric(fitted(mod))[idx]
+    out[idx] <- ppois(ki, lambda = mu)
+
+  } else if (inherits(mod, "negbin") ||
+             (inherits(mod, "glm") && grepl("Negative Binomial", family(mod)$family))) {
+    mu <- as.numeric(fitted(mod))[idx]
+    out[idx] <- pnbinom(ki, size = mod$theta, mu = mu)
+
+  } else if (inherits(mod, "zeroinfl")) {
+    pi_z <- as.numeric(predict(mod, type = "zero"))[idx]
+    mu_c <- as.numeric(predict(mod, type = "count"))[idx]
+    base_cdf <- if (identical(mod$dist, "negbin")) {
+      pnbinom(ki, size = mod$theta, mu = mu_c)
+    } else {
+      ppois(ki, lambda = mu_c)
+    }
+    out[idx] <- pi_z + (1 - pi_z) * base_cdf
+  }
+
+  out
+}
+
+get_rq_res <- function(mod, data, label) {
+  y <- data$ejections
+  n <- data$games
+  N <- length(y)
+
+  cdf_lo <- get_cdf_bounds(mod, y, n, upper = FALSE)
+  cdf_hi <- get_cdf_bounds(mod, y, n, upper = TRUE)
+
+  set.seed(42) # optional: keeps randomized quantile residuals reproducible
+  u  <- runif(N, min = pmin(cdf_lo, cdf_hi - 1e-12), max = pmax(cdf_hi, cdf_lo + 1e-12))
+  u  <- pmin(pmax(u, 1e-12), 1 - 1e-12)
+
+  tibble(model = label, rq = qnorm(u))
+}
+
+qq_rq <- bind_rows(
+  get_rq_res(m_bin,  df_soccer1, "Binomial"),
+  get_rq_res(m_bb,   df_soccer1, "Beta-Binomial"),
+  get_rq_res(m_pois, df_soccer1, "Poisson"),
+  get_rq_res(m_nb,   df_soccer1, "Negative Binomial"),
+  get_rq_res(m_zip,  df_soccer1, "ZIP"),
+  get_rq_res(m_zinb, df_soccer1, "ZI-NB"),
+  get_rq_res(m_mix,  df_soccer2, "Mix Model Full"),
+  get_rq_res(m_mix1, df_soccer2, "Mix Model Reduced")
+) |>
+  mutate(model = factor(model, levels = unique(model)))
+
+p_qq_all <- ggplot(qq_rq, aes(sample = rq)) +
+  geom_point(
+    stat = "qq",
+    color = "navy",
+    alpha = 0.30,
+    size = 1.0
+  ) +
+  stat_qq_line(color = "coral", linewidth = 0.8) +
+  facet_wrap(~ model, ncol = 4) +
+  labs(
+    title = "Randomized Quantile Residual QQ Plots Across Models",
+    x = "Theoretical Normal Quantiles",
+    y = "Randomized Quantile Residuals"
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 13),
+    plot.subtitle = element_text(color = "grey30", size = 10),
+    plot.caption = element_text(color = "grey35", size = 9, hjust = 0),
+    strip.background = element_rect(fill = "#F2F4F7", color = "grey60"),
+    strip.text = element_text(face = "bold", size = 9.5),
+    panel.grid.minor = element_blank(),
+    panel.spacing = unit(0.9, "lines")
+  )
+
+p_qq_all
+
+```
+
+
+
+
+```{r}
+rater_df <- bind_rows(
+  extract_rater(m_bin1,  "Binomial"),
+  extract_rater(m_bin,   "Binomial (Full)"),
+  extract_rater(m_nb1,  "Negative Binomial"),
+  extract_rater(m_nb,   "Negative Binomial (Full)"),
+  extract_rater(m_bb1,   "Beta-Binomial"),
+  extract_rater(m_bb,    "Beta-Binomial (Full)"),
+  extract_rater(m_zip1,  "ZIP"),
+  extract_rater(m_zip,   "ZIP (Full)"),
+  extract_rater(m_zinb1, "ZINB"),
+  extract_rater(m_zinb,  "ZINB (Full)"),
+  extract_rater(m_mix1,  "Mixed Model"),
+  extract_rater(m_mix,   "Mixed Model (Full)")
+) |>
+  mutate(model = factor(model, levels = rev(model)))
+
+ggplot(rater_df, aes(x = est, y = model)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40") +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.2, linewidth = 0.8) +
+  geom_point(size = 2.8, color = "#B22222") +
+  labs(
+    title = "Estimated Effect of Skin Tone Rating Across Models",
+    x = "Coefficient",
+    y = NULL
+  ) +
+  theme_bw()
+
+
+```
+
+
+
+### Chosen model
+```{r}
+summary(m_nb)
+
+```
+
+
+
+
+
+
+
+
+
+
+
+### EDA
+```{r}
+head(soccer)
+dim(soccer)
+summary(soccer)
+nrow(soccer) # number of player ref interactions
+sum(soccer$redCards) # number of redcards
+sum(soccer$games) # number of games
+sum(soccer$redCards) / sum(soccer$games) # red cards/game
+sum(soccer$yellowCards)
+sum(soccer$yellowReds)
+
+library(tidyverse)
+
+miss_summary <- soccer |>
+  summarise(across(everything(), ~ sum(is.na(.x)))) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "n_missing") |>
+  mutate(pct_missing = round(100 * n_missing / nrow(soccer), 2)) |>
+  filter(n_missing > 0) |>
+  arrange(desc(n_missing))
+
+miss_summary
+
+total_cells   <- prod(dim(soccer))
+total_missing <- sum(is.na(soccer))
+total_present <- total_cells - total_missing
+
+tibble(total_cells, total_missing, total_present,
+       pct_missing = round(100 * total_missing / total_cells, 2))
+
+# Rows with at least one missing value
+sum(!complete.cases(soccer))
+```
+
+```{r}
+soccer |> 
+  filter(redCards > games | yellowReds > games | redCards + yellowReds > games | games <1) |>
+  nrow()  # checks for errors, only one ejection a game
+summary(soccer$height)
+summary(soccer$weight)
+
+cors <- cor(soccer |> 
+              select(where(is.numeric)))
+cors |>
+as.data.frame() |>
+  rownames_to_column("var1") |>
+  pivot_longer(-var1, names_to="var2", values_to="correlation") |>
+                 filter(var1 <var2, abs(correlation) >= 0.45)
+```
+
+
+```{r}
+library(tidyverse)
+
+by_rater <- soccer |>
+  select(rater1, rater2, games, redCards) |>
+  pivot_longer(c(rater1, rater2), names_to = "rater", values_to = "rating") |>
+  filter(!is.na(rating)) |>
+  group_by(rater, rating) |>
+  summarise(games = sum(games),
+            reds = sum(redCards),
+            reds_per_game = reds / games,
+            .groups = "drop")
+
+ggplot(by_rater, aes(x = factor(rating), y = reds_per_game, fill = rater)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = round(reds_per_game, 4)), vjust = -0.3, size = 3) +
+  facet_wrap(~ rater) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(x = "Skin tone rating (0 = very light, 1 = very dark)",
+       y = "Red cards per game",
+       title = "Red cards per game by rater's skin tone rating") +
+  theme_bw()
+
+ggplot(by_rater, aes(x = factor(rating), y = reds_per_game, fill = rater)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = paste0("n=", scales::comma(games))), vjust = -0.3, size = 3) +
+  facet_wrap(~ rater) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(x = "Skin tone rating (1 = very light, 5 = very dark)",
+       y = "Red cards per game",
+       title = "Red cards per game by rater's skin tone rating",
+       caption = "n = total games at that rating") +
+  theme_bw()
+```
+
+
+```{r}
+ggplot(soccer, aes(height)) +
+  geom_histogram(fill="darkgrey", color="lightgrey", bins=20) +
+  labs(x="Player Height (cm)", y="Count")
+ggplot(soccer, aes(weight)) +
+  geom_histogram(fill="orange", color="gray", bins=20) + 
+  labs(x="Weight (kg)", y="Count")
+
+ggplot(soccer, aes(games)) +
+  geom_histogram(fill="purple", color="grey", bins=15) + 
+  labs(x="Number of games played with referee", y="Count")
+
+
+ggplot(soccer, aes(defeats)) +
+  geom_histogram(fill="pink", color="grey", bins=15) + 
+  labs(x="Number of defeats with referee", y="Count")
+
+ggplot(soccer, aes(goals)) +
+  geom_histogram(fill="gold", color="grey", bins=15) + 
+  labs(x="Number of goals scored by a player", y="Count")
+
+ggplot(soccer, aes(rater1)) +
+  geom_histogram(fill="salmon", color="lightgrey", bins=5)
+ggplot(soccer, aes(rater2)) +
+  geom_histogram(fill="turquoise", color="lightgrey", bins=5)
+
+ggplot(soccer, aes(games)) +
+  geom_histogram(fill="purple", color="grey", bins=15)
+
+ggplot(soccer, aes(meanIAT)) +
+  geom_histogram(fill="lightgreen", color="darkgreen", bins=15) +
+  labs(title="Mean Implicit Bias Score for Referee's Country", x="Mean IAT", y="Count")
+ggplot(soccer, aes(meanIAT)) +
+  geom_histogram(fill="lightblue", color="darkblue", bins=15) +
+  labs(title="Mean Explicit Bias Score for Referee's Country", x="Mean Exp", y="Count")
+
+boxplot(soccer$meanIAT, ylab="Mean Implicit bias score")
+
+ggplot(soccer, aes(redCards)) + 
+  geom_bar() + 
+  labs(x="Red cards", y="Count", title="")
+sum(soccer$redCards) # number of 
+
+ggplot(soccer, aes((rater1+rater2)/2)) + 
+  geom_bar() + 
+  labs(x="Average Skin Tone Rating", y="Count of Players")
+
+
+```
+```{r}
+pl_club <- soccer |>
+  distinct(playerShort, club) # used gemini to help
+num_club <- table(pl_club$club)
+summary(as.numeric(num_club))
+
+# per club
+reds_by_club <- soccer |>
+  group_by(club) |>
+  summarise(
+    players = n_distinct(playerShort),
+    games = sum(games),
+    red_cards = sum(redCards),
+    reds_per_games = red_cards / games
+  ) |>
+  arrange(desc(red_cards))
+
+summary(reds_by_club)
+
+
+reds_by_club |>
+  summarise(clubs = n(),
+            clubs_with_no_reds = sum(red_cards == 0),
+            pct_no_reds = round(100 * mean(red_cards == 0), 1))
+
+
+# per player
+reds_by_player <- soccer |>
+  group_by(playerShort) |>
+  summarise(
+    games = sum(games),
+    red_cards = sum(redCards),
+    reds_per_games = red_cards / games
+  ) |>
+  arrange(desc(red_cards))
+
+summary(reds_by_player)
+
+# per referee
+reds_by_ref <- soccer |>
+  group_by(refNum, refCountry, Alpha_3) |>
+  summarise(
+    players = n_distinct(playerShort),
+    games = sum(games),
+    red_cards = sum(redCards),
+    reds_per_games = red_cards / games
+  ) |>
+  arrange(desc(red_cards))
+
+summary(reds_by_ref)
+
+# How many referees gave 0, 1, 2, ... red cards?
+reds_by_ref |>
+  count(red_cards, name = "n_refs") |>
+  mutate(pct = round(100 * n_refs / sum(n_refs), 1))
+
+summary(reds_by_ref$red_cards)
+summary(reds_by_ref$reds_per_games)
+
+library(gtsummary)
+
+reds_by_ref |>
+  select(games, red_cards, reds_per_games) |>
+  tbl_summary(
+    label = list(games ~ "Games per referee",
+                 red_cards ~ "Red cards per referee",
+                 reds_per_games ~ "Red cards per game"),
+    statistic = all_continuous() ~ "{median} ({p25}, {p75}); range {min}-{max}")
+```
+
+
+
+
+```{r}
+
+top5_refs <- soccer |>
+  group_by(refNum, refCountry, Alpha_3) |>
+  summarise(games = sum(games),
+            red_cards = sum(redCards),
+            reds_per_game = red_cards / games,
+            .groups = "drop") |>
+  filter(games >= 200) |>                      # minimum games; see note below
+  slice_max(reds_per_game, n = 5, with_ties = FALSE)
+
+top5_refs
+
+
+top5_players <- soccer |>
+  group_by(playerShort, player, position, club) |>
+  summarise(games = sum(games),
+            red_cards = sum(redCards),
+            reds_per_game = red_cards / games,
+            .groups = "drop") |>
+  filter(games >= 100) |>                      # minimum games; see note below
+  slice_max(reds_per_game, n = 5, with_ties = FALSE)
+
+top5_players
+
+reds_by_league <- soccer |>
+  group_by(leagueCountry) |>
+  summarise(games = sum(games),
+            red_cards = sum(redCards),
+            reds_per_game = red_cards / games,
+            .groups = "drop")
+
+ggplot(reds_by_league, aes(x = reds_per_game,
+                           y = fct_reorder(leagueCountry, reds_per_game),
+                           fill = leagueCountry)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = round(reds_per_game, 4)), hjust = -0.1) +
+  scale_fill_brewer(palette = "Set2") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(x = "Red cards per game", y = NULL,
+       title = "Red cards per game by league country") +
+  theme_bw()
+
+pooled_rate <- function(data, group) {
+  data |>
+    group_by({{ group }}) |>
+    summarise(players = n(), games = sum(games), reds = sum(red), .groups = "drop") |>
+    rowwise() |>
+    mutate(rate = 100 * reds / games,
+           lo = 100 * poisson.test(reds, games)$conf.int[1],
+           hi = 100 * poisson.test(reds, games)$conf.int[2]) |>
+    ungroup()
+}
+
+by_pos <- pooled_rate(df_soccer1, position)
+ggplot(by_pos, aes(rate, fct_reorder(position, rate))) +
+  geom_pointrange(aes(xmin = lo, xmax = hi)) +
+  labs(x = "Red cards per 100 games", y = NULL) +
+  theme_bw()
+
+```
+
+
+
+
+
+
+
+
+
+
+
